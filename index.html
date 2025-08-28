@@ -1,0 +1,227 @@
+
+  <!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Visible Camera Preview — HTML Only</title>
+
+<!--
+  Self-contained single-file HTML (includes CSS + JS inline).
+  Note: This is a visible, permission-based camera preview using getUserMedia.
+  It will NOT run hidden in background — browsers require user permission and show indicators.
+-->
+
+<style>
+  :root{
+    --bg:#061022; --card:rgba(255,255,255,0.03); --muted:#9fb0c8;
+    --text:#e9f2fb; --accent-1:#7dd3fc; --accent-2:#60a5fa; --danger:#fb7185;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial;
+    background: linear-gradient(180deg,#061022,#030816); color:var(--text);
+    display:flex; align-items:center; justify-content:center; padding:18px;
+  }
+
+  .app{
+    width:100%; max-width:980px; display:grid; grid-template-columns:1fr 360px;
+    gap:16px; border-radius:12px; padding:14px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.012), rgba(255,255,255,0.008));
+    border:1px solid rgba(255,255,255,0.02); box-shadow:0 10px 30px rgba(2,8,23,0.7);
+  }
+
+  .camera-wrap{
+    border-radius:10px; overflow:hidden; position:relative; min-height:420px;
+    background:linear-gradient(180deg,#021226,#04102a);
+    display:flex; align-items:stretch; justify-content:stretch;
+  }
+  video{ width:100%; height:100%; object-fit:cover; display:block; background:#000; }
+
+  .overlay-top{ position:absolute; left:14px; top:14px; display:flex; gap:10px; z-index:6; pointer-events:none; }
+  .pill{ background: rgba(255,255,255,0.04); padding:8px 12px; border-radius:999px; font-size:13px; color:var(--muted); display:inline-flex; gap:8px; align-items:center; }
+
+  .controls{ padding:14px; border-radius:10px; background:linear-gradient(180deg, rgba(255,255,255,0.015), rgba(255,255,255,0.008)); min-height:420px; display:flex; flex-direction:column; gap:12px; }
+  h2{ margin:0; font-size:18px }
+  p.muted{ margin:0; color:var(--muted); font-size:13px }
+
+  .btn{ display:inline-flex; gap:8px; align-items:center; padding:10px 12px; border-radius:10px; background:linear-gradient(90deg,var(--accent-1),var(--accent-2)); color:#021026; font-weight:700; border:none; cursor:pointer; box-shadow:0 8px 20px rgba(7,18,31,0.55); }
+  .btn.ghost{ background:transparent; color:var(--muted); border:1px solid rgba(255,255,255,0.04); box-shadow:none; }
+  .btn.small{ padding:8px 10px; border-radius:8px; font-size:13px; }
+
+  .info{ padding:10px; border-radius:8px; background:rgba(255,255,255,0.01); color:var(--muted); font-size:13px; border:1px solid rgba(255,255,255,0.02); }
+
+  .mini-preview{ position:fixed; right:18px; bottom:18px; width:160px; height:110px; border-radius:10px; overflow:hidden; background:#000; box-shadow:0 12px 36px rgba(2,8,23,0.7); display:none; z-index:9999; cursor:grab; border:1px solid rgba(255,255,255,0.03); }
+  .mini-preview:active{ cursor:grabbing }
+  .mini-preview video{ width:100%; height:100%; object-fit:cover; display:block; }
+
+  @media (max-width:900px){
+    .app{ grid-template-columns:1fr; }
+    .mini-preview{ right:12px; bottom:84px; }
+    .controls{ order:2; }
+  }
+</style>
+</head>
+<body>
+
+<div class="app" role="application" aria-label="Visible Camera App">
+  <div class="camera-wrap" id="cameraWrap">
+    <div class="overlay-top" aria-hidden="true">
+      <div class="pill"><span id="statusText">Not running</span></div>
+      <div class="pill"><span id="cameraLabel">Back camera (preferred)</span></div>
+    </div>
+    <video id="video" autoplay playsinline muted></video>
+  </div>
+
+  <aside class="controls">
+    <h2>Visible Camera — HTML Only</h2>
+    <p class="muted">This page requests camera permission and shows a visible preview. Modern browsers require permission and may stop media when the tab is backgrounded.</p>
+
+    <div style="margin-top:12px;">
+      <button id="startBtn" class="btn">Start Camera</button>
+      <button id="stopBtn" class="btn ghost">Stop Camera</button>
+      <button id="miniBtn" class="btn small ghost">Toggle Mini Preview</button>
+    </div>
+
+    <div class="info" id="infoBox">
+      <strong>Notes:</strong>
+      <ul style="margin:8px 0 0 18px; padding:0; color:var(--muted);">
+        <li>Requires HTTPS or localhost for camera access on many browsers.</li>
+        <li>Back camera is preferred via <code>facingMode: "environment"</code>.</li>
+        <li>Cannot run secretly in background — browser-enforced privacy.</li>
+      </ul>
+    </div>
+
+    <div style="margin-top:6px;">
+      <label for="constraints" style="font-size:13px; color:var(--muted)">Extra constraints:</label>
+      <select id="constraints" style="width:100%; margin-top:8px; padding:10px; border-radius:8px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.03); color:inherit;">
+        <option value="default">Default (preferred resolution)</option>
+        <option value="hd">HD (1280x720)</option>
+        <option value="sd">SD (640x480)</option>
+      </select>
+    </div>
+  </aside>
+</div>
+
+<div class="mini-preview" id="miniPreview" title="Visible Preview (floating)">
+  <video id="miniVideo" autoplay playsinline muted></video>
+</div>
+
+<script>
+  // Minimal JS required to access the camera.
+  // This file is "HTML only" in the sense that it's a single .html file containing everything.
+  const video = document.getElementById('video');
+  const miniVideo = document.getElementById('miniVideo');
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn  = document.getElementById('stopBtn');
+  const miniBtn   = document.getElementById('miniBtn');
+  const statusText= document.getElementById('statusText');
+  const constraintsSelect = document.getElementById('constraints');
+  const miniPreview = document.getElementById('miniPreview');
+
+  let stream = null;
+
+  function updateStatus(text){ statusText.textContent = text; }
+
+  async function startCamera(){
+    if (stream) return;
+    updateStatus('Requesting permission...');
+    try {
+      const chosen = constraintsSelect.value;
+      let videoConstraints = { facingMode: { ideal: "environment" } };
+
+      if (chosen === 'hd') { videoConstraints.width = { ideal:1280 }; videoConstraints.height = { ideal:720 }; }
+      else if (chosen === 'sd') { videoConstraints.width = { ideal:640 }; videoConstraints.height = { ideal:480 }; }
+
+      stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+      video.srcObject = stream;
+      miniVideo.srcObject = stream;
+
+      updateStatus('Running — visible preview active');
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+    } catch (err) {
+      console.error('Camera start failed:', err);
+      updateStatus('Permission denied or error');
+      alert('Cannot start camera: ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  function stopCamera(){
+    if (!stream) return;
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    video.srcObject = null;
+    miniVideo.srcObject = null;
+    updateStatus('Stopped');
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  }
+
+  startBtn.addEventListener('click', startCamera);
+  stopBtn.addEventListener('click', stopCamera);
+  miniBtn.addEventListener('click', () => {
+    if (miniPreview.style.display === 'none' || miniPreview.style.display === '') {
+      miniPreview.style.display = 'block';
+      miniBtn.textContent = 'Hide Mini Preview';
+    } else {
+      miniPreview.style.display = 'none';
+      miniBtn.textContent = 'Toggle Mini Preview';
+    }
+  });
+
+  // Make mini preview draggable
+  (function makeDraggable(el){
+    let dragging=false, startX=0, startY=0, origLeft=0, origTop=0;
+    el.addEventListener('mousedown', startDrag);
+    el.addEventListener('touchstart', startDrag, {passive:true});
+    function startDrag(e){
+      dragging = true;
+      const p = e.touches ? e.touches[0] : e;
+      startX = p.clientX; startY = p.clientY;
+      const rect = el.getBoundingClientRect();
+      origLeft = rect.left; origTop = rect.top;
+      document.addEventListener('mousemove', drag);
+      document.addEventListener('touchmove', drag, {passive:true});
+      document.addEventListener('mouseup', endDrag);
+      document.addEventListener('touchend', endDrag);
+    }
+    function drag(e){
+      if (!dragging) return;
+      const p = e.touches ? e.touches[0] : e;
+      const dx = p.clientX - startX;
+      const dy = p.clientY - startY;
+      el.style.left = Math.max(8, origLeft + dx) + 'px';
+      el.style.top  = Math.max(8, origTop + dy) + 'px';
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+    }
+    function endDrag(){
+      dragging = false;
+      document.removeEventListener('mousemove', drag);
+      document.removeEventListener('touchmove', drag);
+      document.removeEventListener('mouseup', endDrag);
+      document.removeEventListener('touchend', endDrag);
+    }
+  })(miniPreview);
+
+  // initial state
+  stopBtn.disabled = true;
+  updateStatus('Not running');
+
+  // detect insecure context
+  if (!window.isSecureContext) {
+    const warn = document.createElement('div');
+    warn.style.marginTop = '12px';
+    warn.style.padding = '10px';
+    warn.style.borderRadius = '8px';
+    warn.style.background = 'rgba(255,69,58,0.06)';
+    warn.style.color = '#ffdede';
+    warn.style.fontSize = '13px';
+    warn.textContent = 'Note: Many browsers require HTTPS (or localhost) for camera access. If camera fails, try serving this file from localhost or over HTTPS.';
+    document.getElementById('infoBox').appendChild(warn);
+  }
+</script>
+
+</body>
+</html>
